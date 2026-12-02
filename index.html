@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مشغّل بدون إعلانات</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:#0f0f0f;color:#f1f1f1}
+header{position:sticky;top:0;background:#0f0f0f;padding:10px 14px;display:flex;gap:8px;align-items:center;border-bottom:1px solid #272727;z-index:5}
+header h1{font-size:18px;margin:0 0 0 8px;white-space:nowrap;cursor:pointer}
+@media(max-width:500px){header h1{display:none}}
+form{flex:1;display:flex;gap:6px}
+input{flex:1;min-width:0;padding:10px 14px;border-radius:20px;border:1px solid #303030;background:#121212;color:#fff;font-size:15px}
+button{padding:10px 16px;border-radius:20px;border:0;background:#3ea6ff;color:#000;font-weight:600;cursor:pointer;font-size:14px}
+button.ghost{background:#272727;color:#fff}
+main{padding:16px;max-width:1280px;margin:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:18px}
+.card{cursor:pointer}
+.card img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;background:#222}
+.card h3{font-size:14px;margin:8px 0 2px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.card small{color:#aaa}
+.ch{display:flex;gap:12px;align-items:center;padding:10px;background:#181818;border-radius:12px;cursor:pointer;margin-bottom:8px}
+.ch img{width:56px;height:56px;border-radius:50%}
+.player{max-width:960px;margin:0 auto 24px}
+video{width:100%;background:#000;border-radius:12px;max-height:75vh}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
+select{padding:8px;border-radius:10px;background:#272727;color:#fff;border:0}
+.note{color:#aaa;font-size:13px}
+.err{background:#2a1515;color:#ff9a9a;padding:12px;border-radius:10px;line-height:1.7}
+h2{font-size:16px}
+</style>
+</head>
+<body>
+<header>
+<h1 id="home">▶ مشغّل</h1>
+<form id="f"><input id="q" placeholder="ابحث عن فيديو أو قناة" autocomplete="off"><button>بحث</button></form>
+</header>
+<main id="app"></main>
+<script>
+const INSTANCES=[
+ 'https://pipedapi.ducks.party','https://api.piped.private.coffee','https://pipedapi.kavin.rocks',
+ 'https://pipedapi.reallyaweso.me','https://pipedapi.orangenet.cc','https://pipedapi.darkness.services',
+ 'https://piped-api.codespace.cz','https://pipedapi.owo.si','https://api.piped.yt','https://pipedapi.drgns.space'
+];
+let cur=+(sessionStorage.getItem('inst')||0);
+const $=s=>document.querySelector(s), app=$('#app');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function call(path,validate){
+  let lastErr='';
+  for(let n=0;n<INSTANCES.length;n++){
+    const i=(cur+n)%INSTANCES.length;
+    try{
+      const ctl=new AbortController(); const t=setTimeout(()=>ctl.abort(),12000);
+      const r=await fetch(INSTANCES[i]+path,{signal:ctl.signal}); clearTimeout(t);
+      const j=await r.json();
+      if(!r.ok||j.error) throw new Error(j.message||j.error||('HTTP '+r.status));
+      if(validate&&!validate(j)) throw new Error('رد غير صالح');
+      cur=i; sessionStorage.setItem('inst',i); return j;
+    }catch(e){ lastErr=e.message; }
+  }
+  throw new Error('كل الخوادم الحالية لا تستجيب أو محجوبة. آخر خطأ: '+lastErr);
+}
+function showErr(e){ app.innerHTML=`<div class="err">${esc(e.message)}<br>جرّب بعد قليل. هذه خوادم عامة مجانية وتتعطل أحياناً.</div>`; }
+const vid=u=>(u.match(/[?&]v=([\w-]{6,})/)||[])[1];
+const fmt=s=>{if(!s||s<0)return'';const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return(h?h+':'+String(m).padStart(2,'0'):m)+':'+String(x).padStart(2,'0')};
+function vcard(it){
+  const id=vid(it.url); if(!id) return '';
+  return `<div class="card" data-v="${esc(id)}"><img loading="lazy" src="${esc(it.thumbnail)}"><h3>${esc(it.title)}</h3><small>${esc(it.uploaderName||'')} ${it.duration>0?'· '+fmt(it.duration):''}</small></div>`;
+}
+function ccard(it){const id=(it.url||'').split('/channel/')[1]; if(!id) return ''; return `<div class="ch" data-c="${esc(id)}"><img src="${esc(it.thumbnail)}"><b>${esc(it.name)}</b></div>`}
+function bind(){
+  app.querySelectorAll('[data-v]').forEach(e=>e.onclick=()=>play(e.dataset.v));
+  app.querySelectorAll('[data-c]').forEach(e=>e.onclick=()=>channel(e.dataset.c));
+}
+async function home(){
+  app.innerHTML='<p class="note">جاري التحميل...</p>';
+  try{const j=await call('/trending?region=OM',Array.isArray);
+    app.innerHTML=`<h2>الرائج</h2><div class="grid">${j.filter(x=>x.type==='stream').map(vcard).join('')}</div>`;bind();
+  }catch(e){showErr(e)}
+}
+async function search(q){
+  app.innerHTML='<p class="note">جاري البحث...</p>';
+  try{
+    const [v,c]=await Promise.all([call('/search?q='+encodeURIComponent(q)+'&filter=videos',j=>j.items),
+                                   call('/search?q='+encodeURIComponent(q)+'&filter=channels',j=>j.items).catch(()=>({items:[]}))]);
+    app.innerHTML=(c.items.length?`<h2>قنوات</h2>${c.items.slice(0,3).map(ccard).join('')}`:'')+
+      `<h2>فيديوهات</h2><div class="grid">${v.items.filter(x=>x.type==='stream').map(vcard).join('')}</div>`;
+    bind();
+  }catch(e){showErr(e)}
+}
+async function channel(id){
+  app.innerHTML='<p class="note">جاري التحميل...</p>';
+  try{const j=await call('/channel/'+encodeURIComponent(id),x=>x.relatedStreams);
+    app.innerHTML=`<h2>${esc(j.name)}</h2><div class="grid">${j.relatedStreams.map(vcard).join('')}</div>`;bind();scrollTo(0,0);
+  }catch(e){showErr(e)}
+}
+async function play(id){
+  const box=document.createElement('div'); box.className='player';
+  box.innerHTML='<p class="note">جاري تحميل الفيديو...</p>';
+  app.querySelector('.player')?.remove(); app.prepend(box); scrollTo(0,0);
+  try{
+    const j=await call('/streams/'+encodeURIComponent(id),x=>x.videoStreams||x.hls);
+    const muxed=(j.videoStreams||[]).filter(s=>!s.videoOnly&&/^\d+p/.test(s.quality)).sort((a,b)=>parseInt(b.quality)-parseInt(a.quality));
+    let sources=muxed.map(s=>({label:s.quality,url:s.url}));
+    if(!sources.length && j.hls) sources=[{label:'HLS',url:j.hls,hls:true}];
+    if(!sources.length) throw new Error('هذا الفيديو لا يتوفر بصيغة قابلة للتشغيل على هذا الخادم.');
+    box.innerHTML=`<video controls autoplay playsinline></video>
+      <div class="row"><select id="qs">${sources.map((s,i)=>`<option value="${i}">${esc(s.label)}</option>`).join('')}</select>
+      <button class="ghost" id="nx">جرّب خادماً آخر</button></div>
+      <h2>${esc(j.title)}</h2><p class="note">${esc(j.uploader||'')}</p>`;
+    const v=box.querySelector('video'); const set=i=>{const t=v.currentTime;v.src=sources[i].url;v.currentTime=t;v.play().catch(()=>{})};
+    v.src=sources[0].url;
+    v.onerror=()=>{ if(!box.querySelector('.err')) box.insertAdjacentHTML('beforeend','<div class="err">تعذّر تشغيل الفيديو من هذا الخادم. اضغط «جرّب خادماً آخر».</div>') };
+    box.querySelector('#qs').onchange=e=>set(+e.target.value);
+    box.querySelector('#nx').onclick=()=>{cur=(cur+1)%INSTANCES.length;sessionStorage.setItem('inst',cur);play(id)};
+  }catch(e){box.innerHTML=`<div class="err">${esc(e.message)}</div>`}
+}
+$('#f').onsubmit=e=>{e.preventDefault();const q=$('#q').value.trim();q?search(q):home()};
+$('#home').onclick=home;
+home();
+</script>
+</body>
+</html>
